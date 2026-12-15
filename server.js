@@ -12,10 +12,47 @@ let slowUntil=0;
 function chunks(t){const parts=t.replace(/\s+/g,' ').split(/(?<=[۔.!?؟:\n])\s*/).filter(Boolean);const out=[];for(let p of parts){while(p.length>170){let i=p.lastIndexOf('،',170);if(i<40)i=p.lastIndexOf(' ',170);if(i<40)i=170;out.push(p.slice(0,i+1));p=p.slice(i+1).trim();}if(p)out.push(p);}return out;}
 async function gtts(t){const bufs=[];for(const c of chunks(t)){const r=await fetch('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ur&q='+encodeURIComponent(c),{headers:{'User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error('tts '+r.status);bufs.push(Buffer.from(await r.arrayBuffer()));}return Buffer.concat(bufs);}
 async function gem(model,payload,ms){const r=await fetch(G+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':KEY},body:JSON.stringify(payload),signal:AbortSignal.timeout(ms||60000)});const j=await r.json();if(!r.ok)throw new Error((j.error&&j.error.message)||('gemini '+r.status));return j;}
+const pc=new Map();
+function dec(s){return String(s||'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&#(\d+);/g,(m,n)=>String.fromCharCode(+n)).trim();}
+async function playSearch(q){
+  const k=q.toLowerCase();const c=pc.get(k);if(c&&Date.now()-c.t<600000)return c.v;
+  const r=await fetch('https://play.google.com/store/search?c=apps&hl=en&gl=IN&q='+encodeURIComponent(q),{headers:{'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36','Accept-Language':'en-IN,en;q=0.9'},signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw new Error('play '+r.status);
+  const h=await r.text();const out=[],seen=new Set();
+  const re=/<a [^>]*?href="\/store\/apps\/details\?id=([\w.]+)"[^>]*>/g;
+  const pos=[];let m;while((m=re.exec(h)))pos.push({id:m[1],i:m.index,tag:m[0],e:m.index+m[0].length});
+  for(let j=0;j<pos.length;j++){
+    const p=pos[j];if(seen.has(p.id))continue;
+    const seg=h.slice(p.e,j+1<pos.length?pos[j+1].i:p.e+3000).slice(0,3500);
+    const ims=[...seg.matchAll(/<img src="(https:\/\/play-lh\.googleusercontent\.com\/[^"=\s]+)=([^"]*)"[^>]*?alt="([^"]*)"/g)];
+    const ic=ims.find(x=>/Icon|Thumbnail/i.test(x[3]));
+    const al=/aria-label="([^"]*)"/.exec(p.tag);
+    let n=al?dec(al[1]):'',dev='';
+    const after=ic?seg.slice(seg.indexOf(ic[0])+ic[0].length):seg;
+    const tx=[...after.matchAll(/>([^<>]{1,120})</g)].map(x=>dec(x[1])).filter(Boolean);
+    if(!n)n=tx[0]||'';
+    dev=(tx[0]===n?tx[1]:tx[0])||'';
+    if(!n||!ic)continue;
+    seen.add(p.id);
+    out.push({id:p.id,n:n,icon:ic[1]+'=s128-rw',dev:dev});
+    if(out.length>=30)break;
+  }
+  pc.set(k,{t:Date.now(),v:out});if(pc.size>200)pc.delete(pc.keys().next().value);
+  return out;
+}
 http.createServer(async(req,res)=>{
   res.setHeader('Access-Control-Allow-Origin','*');res.setHeader('Access-Control-Allow-Headers','Content-Type');res.setHeader('Access-Control-Allow-Methods','POST,GET,OPTIONS');
   if(req.method==='OPTIONS'){res.writeHead(204);return res.end();}
   const json=(c,o)=>{res.writeHead(c,{'Content-Type':'application/json'});res.end(JSON.stringify(o));};
+  if(req.method==='GET'&&req.url.startsWith('/api/play')){
+    try{
+      const q=(new URL(req.url,'http://x').searchParams.get('q')||'').trim().slice(0,80);
+      if(!q)return json(400,{error:'empty'});
+      const ip0=(req.headers['x-forwarded-for']||req.socket.remoteAddress||'').split(',')[0];
+      if(limited(ip0))return json(429,{error:'too many requests'});
+      return json(200,{apps:await playSearch(q)});
+    }catch(e){return json(502,{error:String(e.message||e).slice(0,200)});}
+  }
   if(req.method==='GET')return json(200,{ok:true,app:'ADN Academy AI',key:!!KEY});
   if(!KEY)return json(503,{error:'no key'});
   const ip=(req.headers['x-forwarded-for']||req.socket.remoteAddress||'').split(',')[0];
