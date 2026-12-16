@@ -1,6 +1,6 @@
 const http=require('http');
 const KEY=process.env.GEMINI_KEY||'';
-const CHAT_MODEL=process.env.CHAT_MODEL||'gemini-2.5-flash';
+const CHAT_MODEL=process.env.CHAT_MODEL||'gemini-3.5-flash-lite';
 const TTS_MODEL=process.env.TTS_MODEL||'gemini-2.5-flash-preview-tts';
 const VOICE=process.env.VOICE||'Kore';
 const G='https://generativelanguage.googleapis.com/v1beta/models/';
