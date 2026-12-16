@@ -10,7 +10,7 @@ function body(req){return new Promise((res,rej)=>{let b='';req.on('data',c=>{b+=
 function wav(pcm){const h=Buffer.alloc(44);h.write('RIFF',0);h.writeUInt32LE(36+pcm.length,4);h.write('WAVEfmt ',8);h.writeUInt32LE(16,16);h.writeUInt16LE(1,20);h.writeUInt16LE(1,22);h.writeUInt32LE(24000,24);h.writeUInt32LE(48000,28);h.writeUInt16LE(2,32);h.writeUInt16LE(16,34);h.write('data',36);h.writeUInt32LE(pcm.length,40);return Buffer.concat([h,pcm]);}
 let slowUntil=0;
 function chunks(t){const parts=t.replace(/\s+/g,' ').split(/(?<=[۔.!?؟:\n])\s*/).filter(Boolean);const out=[];for(let p of parts){while(p.length>170){let i=p.lastIndexOf('،',170);if(i<40)i=p.lastIndexOf(' ',170);if(i<40)i=170;out.push(p.slice(0,i+1));p=p.slice(i+1).trim();}if(p)out.push(p);}return out;}
-async function gtts(t){const bufs=[];for(const c of chunks(t)){const r=await fetch('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=ur&q='+encodeURIComponent(c),{headers:{'User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error('tts '+r.status);bufs.push(Buffer.from(await r.arrayBuffer()));}return Buffer.concat(bufs);}
+async function gtts(t,l){const bufs=[];for(const c of chunks(t)){const r=await fetch('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+(l==='hi'?'hi':'ur')+'&q='+encodeURIComponent(c),{headers:{'User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error('tts '+r.status);bufs.push(Buffer.from(await r.arrayBuffer()));}return Buffer.concat(bufs);}
 async function gem(model,payload,ms){const r=await fetch(G+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':KEY},body:JSON.stringify(payload),signal:AbortSignal.timeout(ms||60000)});const j=await r.json();if(!r.ok)throw new Error((j.error&&j.error.message)||('gemini '+r.status));return j;}
 const pc=new Map();
 function dec(s){return String(s||'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&#(\d+);/g,(m,n)=>String.fromCharCode(+n)).trim();}
@@ -60,18 +60,18 @@ http.createServer(async(req,res)=>{
   try{
     const b=await body(req);
     if(req.url.startsWith('/api/image')){
-      const m=String(b.prompt||'').slice(0,800);if(!m)return json(400,{error:'empty'});
-      const j=await gem(process.env.IMG_MODEL||'gemini-2.5-flash-image',{contents:[{parts:[{text:m}]}],generationConfig:{responseModalities:['IMAGE','TEXT']}},90000);
-      const ps=(j.candidates&&j.candidates[0]&&j.candidates[0].content.parts)||[];
-      const p=(ps.find(x=>x.inlineData)||{}).inlineData;
-      if(!p)return json(502,{error:'no image',text:ps.map(x=>x.text||'').join('').slice(0,200)});
-      return json(200,{img:p.data,mime:p.mimeType||'image/png'});
+      let m=String(b.prompt||'').slice(0,500);if(!m)return json(400,{error:'empty'});
+      try{const j=await gem(CHAT_MODEL,{contents:[{parts:[{text:'Rewrite as one short, vivid English image-generation prompt. Output only the prompt: '+m}]}]},15000);const t=(j.candidates[0].content.parts||[]).map(p=>p.text||'').join('').trim();if(t)m=t.slice(0,500);}catch(e){}
+      const r=await fetch('https://image.pollinations.ai/prompt/'+encodeURIComponent(m)+'?width=768&height=768&nologo=true&seed='+Math.floor(Math.random()*1e6),{headers:{'User-Agent':'Mozilla/5.0'},signal:AbortSignal.timeout(90000)});
+      if(!r.ok)return json(502,{error:'image '+r.status});
+      const buf=Buffer.from(await r.arrayBuffer());
+      return json(200,{img:buf.toString('base64'),mime:r.headers.get('content-type')||'image/jpeg'});
     }
     if(req.url.startsWith('/api/agent')){
       const m=String(b.message||'').slice(0,3000);if(!m)return json(400,{error:'empty'});
       const h=Array.isArray(b.history)?b.history.slice(-12):[];
       const cs=h.map(x=>({role:x.r==='a'?'model':'user',parts:[{text:String(x.t||'').slice(0,1500)}]}));cs.push({role:'user',parts:[{text:m}]});
-      const j=await gem(CHAT_MODEL,{systemInstruction:{parts:[{text:'You are the private personal assistant of Shamsheer Aslam. Reply in the language he writes (Hinglish/Hindi/Urdu), short and practical. Help with his apps, ideas, notes and tasks. No markdown symbols.'}]},contents:cs});
+      const j=await gem(CHAT_MODEL,{systemInstruction:{parts:[{text:'You are the private personal assistant of Shamsheer Aslam. Reply in the language he writes (Hinglish/Hindi/Urdu), short and practical. Help with his apps, ideas, notes and tasks. If he wants a picture made, tell him to type it and press the picture button. Keep replies under 80 words. No markdown symbols.'}]},contents:cs});
       const t=(j.candidates&&j.candidates[0]&&j.candidates[0].content.parts||[]).map(p=>p.text||'').join('').trim();
       return json(200,{reply:t||'...'});
     }
@@ -83,14 +83,14 @@ http.createServer(async(req,res)=>{
     }
     if(req.url.startsWith('/api/tts')){
       const t=String(b.text||'').slice(0,1200);if(!t)return json(400,{error:'empty'});
-      if(Date.now()>slowUntil){
+      if(Date.now()>slowUntil&&b.lang!=='hi'){
         try{
           const j=await gem(TTS_MODEL,{contents:[{parts:[{text:'Read this in Urdu, in a warm, clear, calm teacher voice at a slightly slow pace: '+t}]}],generationConfig:{responseModalities:['AUDIO'],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:VOICE}}}}},9000);
           const p=(j.candidates[0].content.parts.find(x=>x.inlineData)||{}).inlineData;if(!p)throw new Error('no audio');
           const out=wav(Buffer.from(p.data,'base64'));res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':out.length,'X-Voice':'gemini'});return res.end(out);
         }catch(e){slowUntil=Date.now()+300000;}
       }
-      const out=await gtts(t);res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':out.length,'X-Voice':'google'});return res.end(out);
+      const out=await gtts(t,b.lang);res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':out.length,'X-Voice':'google'});return res.end(out);
     }
     json(404,{error:'not found'});
   }catch(e){json(502,{error:String(e.message||e).slice(0,200)});}
