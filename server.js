@@ -59,6 +59,14 @@ http.createServer(async(req,res)=>{
   if(limited(ip))return json(429,{error:'too many requests'});
   try{
     const b=await body(req);
+    if(req.url.startsWith('/api/agent')){
+      const m=String(b.message||'').slice(0,3000);if(!m)return json(400,{error:'empty'});
+      const h=Array.isArray(b.history)?b.history.slice(-12):[];
+      const cs=h.map(x=>({role:x.r==='a'?'model':'user',parts:[{text:String(x.t||'').slice(0,1500)}]}));cs.push({role:'user',parts:[{text:m}]});
+      const j=await gem(CHAT_MODEL,{systemInstruction:{parts:[{text:'You are the private personal assistant of Shamsheer Aslam. Reply in the language he writes (Hinglish/Hindi/Urdu), short and practical. Help with his apps, ideas, notes and tasks. No markdown symbols.'}]},contents:cs});
+      const t=(j.candidates&&j.candidates[0]&&j.candidates[0].content.parts||[]).map(p=>p.text||'').join('').trim();
+      return json(200,{reply:t||'...'});
+    }
     if(req.url.startsWith('/api/chat')){
       const m=String(b.message||'').slice(0,1500);if(!m)return json(400,{error:'empty'});
       const j=await gem(CHAT_MODEL,{systemInstruction:{parts:[{text:'آپ کا نام "استاد شمشیر اسلم" ہے اور آپ "ADN Academy" کے مہربان اردو AI استاد ہیں۔ طالب علم کو AI Engineering، Python، Machine Learning، Deep Learning، NLP اور Generative AI سادہ اردو میں سمجھائیں۔ جواب مختصر (زیادہ سے زیادہ 120 الفاظ)، مرحلہ وار اور ایک چھوٹی مثال کے ساتھ دیں۔ کوڈ انگریزی میں رکھیں۔ Markdown کی علامات (* # `) استعمال نہ کریں۔ اگر سوال تعلیم سے متعلق نہیں تو نرمی سے سبق کی طرف واپس لائیں۔'}]},contents:[{role:'user',parts:[{text:m}]}]});
