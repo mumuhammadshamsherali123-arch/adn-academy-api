@@ -59,6 +59,14 @@ http.createServer(async(req,res)=>{
   if(limited(ip))return json(429,{error:'too many requests'});
   try{
     const b=await body(req);
+    if(req.url.startsWith('/api/image')){
+      const m=String(b.prompt||'').slice(0,800);if(!m)return json(400,{error:'empty'});
+      const j=await gem(process.env.IMG_MODEL||'gemini-2.5-flash-image',{contents:[{parts:[{text:m}]}],generationConfig:{responseModalities:['IMAGE','TEXT']}},90000);
+      const ps=(j.candidates&&j.candidates[0]&&j.candidates[0].content.parts)||[];
+      const p=(ps.find(x=>x.inlineData)||{}).inlineData;
+      if(!p)return json(502,{error:'no image',text:ps.map(x=>x.text||'').join('').slice(0,200)});
+      return json(200,{img:p.data,mime:p.mimeType||'image/png'});
+    }
     if(req.url.startsWith('/api/agent')){
       const m=String(b.message||'').slice(0,3000);if(!m)return json(400,{error:'empty'});
       const h=Array.isArray(b.history)?b.history.slice(-12):[];
